@@ -10,7 +10,7 @@ from PIL import Image, ImageOps
 from torch.nn import functional as F
 
 from experiments.gap import Bank, auxiliary, evaluate, probe, smooth_ap, stats
-from src.clip import tokenize
+from src.clip import load, tokenize
 from src.clip.model import VisionTransformer, build_model
 from src.losses import nt_xent_loss
 from src.model import freeze_all_but_ln
@@ -57,11 +57,25 @@ def tune(args, bank):
         val = np.random.default_rng(args.seed).permutation(train)[:20].tolist()
         train = sorted(set(train) - set(val))
     bank.prepare(train, hard=args.hard)
-    root = args.input / 'baseline-sketchy2'
-    state = torch.load(next(root.glob('best.*')), map_location='cpu', weights_only=False)['state_dict']
-    text, scale = classifier(state, [bank.names[c] for c in train])
-    model, prompt = load_visual(state)
-    del state
+    names = [bank.names[c] for c in train]
+    clean = args.cache.stem.endswith('_clip')
+    if clean:
+        clip = load('ViT-B/32', device='cpu')[0].cuda()
+        tokens = tokenize([f"a photo of a {name.replace('_', ' ')}." for name in names])
+        with torch.no_grad():
+            text = F.normalize(clip.encode_text(tokens.cuda()))
+            scale = clip.logit_scale.exp()
+        model = clip.visual
+        del clip
+        freeze_all_but_ln(model)
+        torch.manual_seed(args.seed)
+        prompt = torch.nn.Parameter(torch.randn(1, 768, device='cuda'))
+    else:
+        root = args.input / 'baseline-sketchy2'
+        state = torch.load(next(root.glob('best.*')), map_location='cpu', weights_only=False)['state_dict']
+        text, scale = classifier(state, names)
+        model, prompt = load_visual(state)
+        del state
     opt = torch.optim.Adam([
         {'params': [prompt], 'lr': 1e-5 * args.rate},
         {'params': [p for p in model.parameters() if p.requires_grad], 'lr': 1e-6 * args.rate}])
@@ -70,23 +84,23 @@ def tune(args, bank):
     mean = torch.tensor([.48145466, .4578275, .40821073], device='cuda')
     std = torch.tensor([.26862954, .26130258, .27577711], device='cuda')
 
-    def encode(ids):
+    def encode(ids, use_prompt=True):
         x = torch.from_numpy(images[ids.cpu().numpy()]).cuda()
         x = ((x.float() / 255 - mean) / std).permute(0, 3, 1, 2).contiguous()
         with torch.autocast('cuda'):
-            return model(x, prompt.expand(len(x), -1, -1)).float()
+            return model(x, prompt.expand(len(x), -1, -1) if use_prompt else None).float()
 
     ids = torch.isin(bank.sy, bank.classes).nonzero().flatten()
     val_ids = torch.isin(bank.sy, torch.tensor(val, device='cuda')).nonzero().flatten()
     labels = torch.searchsorted(bank.classes, bank.sy)
     counts = (bank.pi >= 0).sum(1)
     torch.manual_seed(args.seed)
-    name = f'sketchy_2_{args.split}_{args.seed}_{args.method}_{args.tag}'
+    name = f'{args.cache.stem}_{args.split}_{args.seed}_{args.method}_{args.tag}'
     args.output.mkdir(parents=True, exist_ok=True)
     path = args.output / name
     with torch.no_grad():
         model.eval()
-        check = F.cosine_similarity(encode(ids[:192]), bank.sk[ids[:192]]).mean().item()
+        check = F.cosine_similarity(encode(ids[:192], not clean), bank.sk[ids[:192]]).mean().item()
         print(name, 'cache agreement', check, flush=True)
         assert check > .999
     model.train()
@@ -154,6 +168,8 @@ if __name__ == '__main__':
         parser.add_argument('--' + key, type=type(value), default=value)
     args = parser.parse_args()
     if args.warm:
+        if args.cache.stem.endswith('_clip'):
+            load('ViT-B/32', device='cpu')
         warm(Bank(args.cache, 'cpu'), args.input / 'sketchy', args.images)
     else:
         tune(args, Bank(args.cache, 'cuda'))
