@@ -1,0 +1,17 @@
+{
+ "id": "nmpogg/gallery-gap-test",
+ "title": "Gallery Gap Test",
+ "code_file": "run.ipynb",
+ "language": "python",
+ "kernel_type": "notebook",
+ "is_private": true,
+ "enable_gpu": true,
+ "enable_internet": true,
+ "dataset_sources": [
+  "nmpogg/sketchy",
+  "nmpogg/baseline-sketchy2"
+ ],
+ "kernel_sources": [
+  "nmpogg/gallery-gap-sketchy"
+ ]
+}
