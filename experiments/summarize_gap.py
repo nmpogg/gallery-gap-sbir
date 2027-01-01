@@ -37,7 +37,8 @@ def summarize(folder):
 
             with np.load(str(path) + '_ap.npz') as data:
                 add('mAP', data['target'], data['ap'])
-                for base in ('frozen', 'base', 'smooth', 'uniform', 'shuffle', 'gap', 'independent'):
+                for base in ('frozen', 'base', 'smooth', 'smooth_ap', 'uniform', 'shuffle',
+                             'gap', 'independent', 'null', 'sketch_damage'):
                     if base not in paths or base == method:
                         continue
                     with np.load(str(paths[base]) + '_ap.npz') as other:

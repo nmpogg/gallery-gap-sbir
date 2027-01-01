@@ -174,8 +174,9 @@ def main(args):
     val = rng.permutation(bank.seen)[:20].tolist()
     train = sorted(set(bank.seen) - set(val))
     if args.split == 'test':
-        if args.cache.stem.endswith('_clip'):
-            raise ValueError('CLIP cache is capped and reserved for validation')
+        if args.cache.stem.endswith('_clip') and (dataset != 'sketchy_2' or
+                (len(bank.sk), len(bank.ph)) != (70281, 85497)):
+            raise ValueError('Use the complete Sketchy-2 CLIP cache for testing')
         train, val = bank.seen, bank.test
     args.output.mkdir(parents=True, exist_ok=True)
     for method in args.methods:
