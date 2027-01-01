@@ -1,0 +1,14 @@
+{
+ "id": "nmpogg/gallery-gap-pilot",
+ "title": "Gallery Gap Pilot",
+ "code_file": "run.ipynb",
+ "language": "python",
+ "kernel_type": "notebook",
+ "is_private": true,
+ "enable_gpu": true,
+ "enable_internet": true,
+ "dataset_sources": [],
+ "kernel_sources": [
+  "nmpogg/gallery-gap-cache"
+ ]
+}
