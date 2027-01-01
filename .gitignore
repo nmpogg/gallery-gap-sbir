@@ -2,3 +2,5 @@
 /docs
 /reports
 __pycache__
+/.kaggle_cli/
+/.runs/
