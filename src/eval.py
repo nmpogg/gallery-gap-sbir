@@ -64,6 +64,7 @@ def compute_retrieval_metrics_batched(
     map_k: int = None,
     prec_k: int = 100,
     batch_size: int = 256,
+    return_per_query: bool = False,
 ) -> dict:
     """Evaluate several queries at once without storing the full query-gallery matrix."""
     if batch_size <= 0:
@@ -77,6 +78,7 @@ def compute_retrieval_metrics_batched(
     rank = torch.arange(1, gallery_size + 1, device=sk_feats.device)
     ap_total = torch.zeros((), device=sk_feats.device)
     precision_total = torch.zeros((), device=sk_feats.device)
+    per_query = []
 
     for start in range(0, len(sk_feats), batch_size):
         scores = sk_feats[start:start + batch_size] @ ph_feats.T
@@ -90,7 +92,10 @@ def compute_retrieval_metrics_batched(
         ap_hits = (target.gather(1, ap_indices) & (ap_scores > 0)).float()
         ap_rank = rank[:ap_hits.shape[1]]
         ap = ((ap_hits.cumsum(1) / ap_rank) * ap_hits).sum(1)
-        ap_total += (ap / ap_hits.sum(1).clamp_min(1)).sum()
+        ap = ap / ap_hits.sum(1).clamp_min(1)
+        ap_total += ap.sum()
+        if return_per_query:
+            per_query.append(ap)
 
         # The original P@K uses min(K, total positives), including positives
         # outside the first K results when choosing the denominator.
@@ -101,12 +106,15 @@ def compute_retrieval_metrics_batched(
         precision_total += (precision_hits / top.clamp_min(1)).sum()
 
     n_queries = len(sk_feats)
-    return {
+    result = {
         'mAP': (ap_total / n_queries).cpu(),
         'precision': (precision_total / n_queries).cpu(),
         'map_k': map_k,
         'prec_k': prec_k,
     }
+    if return_per_query:
+        result['ap'] = torch.cat(per_query).cpu()
+    return result
 
 
 def get_metric_config(dataset: str) -> dict:

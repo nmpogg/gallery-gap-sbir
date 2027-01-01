@@ -1,0 +1,20 @@
+{
+ "id": "nmpogg/gallery-gap-cache",
+ "title": "Gallery Gap Cache",
+ "code_file": "run.ipynb",
+ "language": "python",
+ "kernel_type": "notebook",
+ "is_private": true,
+ "enable_gpu": true,
+ "enable_internet": true,
+ "dataset_sources": [
+  "nmpogg/sketchy",
+  "nmpogg/tuberlin",
+  "nmpogg/quickdraw",
+  "nmpogg/baseline-sketchy1",
+  "nmpogg/baseline-sketchy2",
+  "nmpogg/baseline-tuberlin",
+  "nmpogg/baseline-quickdraw"
+ ],
+ "kernel_sources": []
+}
