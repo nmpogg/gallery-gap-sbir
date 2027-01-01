@@ -32,10 +32,17 @@ class Bank:
             groups.append(idx)
         return nn.utils.rnn.pad_sequence(groups, batch_first=True, padding_value=-1)
 
-    def prepare(self, classes, unique=False):
+    def prepare(self, classes, unique=False, hard=0):
         self.si = self.groups(self.sy, classes, unique)
         self.pi = self.groups(self.py, classes)
         self.classes = torch.tensor(classes, device=self.device)
+        self.neighbors = None
+        if hard:
+            # Use only the current training classes, never the test gallery.
+            centers = F.normalize(torch.stack([self.ph[row[row >= 0]].mean(0) for row in self.pi]))
+            score = centers @ centers.T
+            score.fill_diagonal_(-torch.inf)
+            self.neighbors = score.topk(min(hard, len(classes)-1)).indices
 
     def sample(self, batch, q=4, m=4, halves=1):
         # Different targets per batch keep the diagonal NT-Xent labels valid.
@@ -43,6 +50,9 @@ class Bank:
         target = torch.randperm(n, device=self.device)[:batch]
         scores = torch.rand(len(target), n, device=self.device)
         other = scores.scatter_(1, target[:, None], -1).topk(8).indices
+        if self.neighbors is not None:
+            choices = self.neighbors[target]
+            other = choices.gather(1, scores.gather(1, choices).topk(8).indices)
 
         def draw(idx, count):
             noise = torch.rand(idx.shape, device=self.device).masked_fill(idx < 0, -1)
@@ -69,10 +79,13 @@ def auxiliary(result, method, temp):
         return result['sketch_damage'].mean()
     if method == 'uniform':
         return gap.relu().mean()
-    score = result['excess' if method == 'shuffle' else method].detach()
-    if method == 'shuffle':
+    score = result['excess' if method in ('shuffle', 'joint', 'null') else method].detach()
+    if method in ('shuffle', 'null'):
         # Preserve the weight distribution but break its assignment to pairs.
         score = score.gather(1, torch.rand_like(score).argsort(1))
+    if method in ('joint', 'null'):
+        # Hold the independent part fixed and amplify only the interaction.
+        score = result['independent'].detach() + 4 * score
     weights = (score / temp).softmax(1)
     return (weights * gap.relu()).sum(1).mean()
 
@@ -92,6 +105,8 @@ def fit(bank, args, method, seed):
         _, ((sk, ref, pos, neg),) = bank.sample(args.batch, args.q)
         z = project(sk)
         loss = nt_xent_loss(z[:, 0], pos[:, 0])
+        if args.anchor:
+            loss = loss + args.anchor * (z - sk).square().sum(-1).mean()
         if method != 'base':
             result = stats((z, ref, pos, neg), args.tau)
             loss = loss + args.lam * auxiliary(result, method, args.temp)
@@ -149,7 +164,7 @@ def main(args):
         train, val = bank.seen, bank.test
     args.output.mkdir(parents=True, exist_ok=True)
     for method in args.methods:
-        bank.prepare(train)
+        bank.prepare(train, hard=args.hard)
         assert (bank.si >= 0).sum(1).min() >= args.q
         assert (bank.pi >= 0).sum(1).min() >= 8
         name = f'{args.cache.stem}_{args.split}_{args.seed}_{method}_{args.tag}'
@@ -188,7 +203,7 @@ if __name__ == '__main__':
     parser.add_argument('--split', choices=['val', 'test'], default='val')
     parser.add_argument('--tag', default='default')
     parser.add_argument('--probes', type=int, nargs='*', default=[4, 8, 16])
-    for key, value in dict(seed=7, steps=500, batch=32, q=4, rounds=30,
+    for key, value in dict(seed=7, steps=500, batch=32, q=4, rounds=30, hard=0, anchor=0.,
                            lr=0.0001, tau=0.02, temp=0.01, lam=1.).items():
         parser.add_argument('--' + key, type=type(value), default=value)
     main(parser.parse_args())
