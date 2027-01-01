@@ -44,7 +44,7 @@ class Bank:
             score.fill_diagonal_(-torch.inf)
             self.neighbors = score.topk(min(hard, len(classes)-1)).indices
 
-    def sample(self, batch, q=4, m=4, halves=1):
+    def sample(self, batch, q=4, m=4, halves=1, indices=False):
         # Different targets per batch keep the diagonal NT-Xent labels valid.
         n = len(self.classes)
         target = torch.randperm(n, device=self.device)[:batch]
@@ -64,13 +64,25 @@ class Bank:
         episodes = []
         for i in range(halves):
             ref, pos = ph[:, 2*i*m:2*(i+1)*m].chunk(2, 1)
-            episodes.append((self.sk[sk[:, i*q:(i+1)*q]], self.ph[ref],
+            ids = sk[:, i*q:(i+1)*q]
+            episodes.append((ids if indices else self.sk[ids], self.ph[ref],
                              self.ph[pos], self.ph[neg[:, :, i*m:(i+1)*m]]))
         return self.classes[target], episodes
 
 
 def stats(episode, tau=0.):
     return torch.vmap(lambda *x: pair_stats(*x, tau=tau))(*episode)
+
+
+def smooth_ap(episode, tau):
+    """Smooth positive and total ranks on the entire shared candidate pool."""
+    sk, _, pos, neg = episode
+    sp = sk @ pos.transpose(1, 2)
+    sn = sk @ neg.flatten(1, 2).transpose(1, 2)
+    # Remove the diagonal sigmoid(0) and add the query's own hit at its rank.
+    rank = .5 + torch.sigmoid((sp.unsqueeze(2) - sp.unsqueeze(3)) / tau).sum(-1)
+    errors = torch.sigmoid((sn.unsqueeze(2) - sp.unsqueeze(3)) / tau).sum(-1)
+    return (errors / (rank + errors)).mean()
 
 
 def auxiliary(result, method, temp):
@@ -107,7 +119,9 @@ def fit(bank, args, method, seed):
         loss = nt_xent_loss(z[:, 0], pos[:, 0])
         if args.anchor:
             loss = loss + args.anchor * (z - sk).square().sum(-1).mean()
-        if method != 'base':
+        if method == 'smooth_ap':
+            loss = loss + args.lam * smooth_ap((z, ref, pos, neg), args.tau)
+        elif method != 'base':
             result = stats((z, ref, pos, neg), args.tau)
             loss = loss + args.lam * auxiliary(result, method, args.temp)
         opt.zero_grad()
@@ -129,15 +143,16 @@ def evaluate(bank, project, dataset, classes, path):
 
 
 @torch.no_grad()
-def probe(bank, project, seed, q, rounds):
+def probe(bank, project, seed, q, rounds, retest=None):
     # Mine once on the frozen baseline. All heads retest the same pairs.
     torch.manual_seed(seed)
     rows = []
     keys = ['excess', 'gap', 'additive', 'sketch_damage', 'independent']
     for _ in range(rounds):
-        labels, (first, second) = bank.sample(len(bank.classes), q, halves=2)
-        mine = stats(first)
-        sk, *gallery = second
+        labels, (first, second) = bank.sample(len(bank.classes), q, halves=2, indices=True)
+        mine = stats((bank.sk[first[0]], *first[1:]))
+        ids, *gallery = second
+        sk = (bank.sk if retest is None else retest)[ids]
         test = stats((project(sk), *gallery))
         perm = torch.rand_like(mine['gap']).argsort(1)
         fields = [labels, test['excess'].mean(1), test['gap'].mean(1)]
