@@ -79,7 +79,7 @@ def main():
         monitor   = 'mAP',
         mode      = 'max',
         save_top_k = 1,
-        save_last = True,
+        save_last = not opts.pixel_cache,
     )
     early_stop_cb = EarlyStopping(
         monitor='mAP',
@@ -122,7 +122,11 @@ def main():
         ckpt_path = opts.ckpt_path
     )
 
-    print(f'\n✓ Training done. Best mAP: {model.best_map:.3f}')
+    if opts.pixel_cache and not opts.metrics_only:
+        # Some Lightning versions update last.ckpt only when the monitored score improves.
+        trainer.save_checkpoint(os.path.join(checkpoint_cb.dirpath, 'last.ckpt'))
+
+    print(f'\nTraining done. Best mAP: {model.best_map:.3f}')
     if not opts.metrics_only:
         print(f'  Best checkpoint: {checkpoint_cb.best_model_path}')
 

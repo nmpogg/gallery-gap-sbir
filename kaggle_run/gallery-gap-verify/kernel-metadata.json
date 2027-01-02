@@ -1,0 +1,13 @@
+{
+  "id": "nmpogg/gallery-gap-verify",
+  "title": "Gallery Gap Verify",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": false,
+  "enable_internet": true,
+  "code_file": "verify.py",
+  "kernel_sources": [
+    "nmpogg/gallery-gap-e2e"
+  ]
+}

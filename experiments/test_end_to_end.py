@@ -1,5 +1,6 @@
 """Exercise the baseline training step without downloading CLIP."""
 import tempfile
+import sys
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -29,6 +30,21 @@ class TinyClip(nn.Module):
 
 
 class EndToEndTest(unittest.TestCase):
+    def test_save_after_fit(self):
+        from experiments import train
+        with tempfile.TemporaryDirectory() as tmp, patch.object(sys, 'argv', [
+                'train.py', '--pixel_cache', tmp, '--ckpt_dir', tmp, '--exp_name', 'pair']), \
+                patch.object(train, 'Pixels'), patch.object(train, 'TrainDataset'), \
+                patch.object(train, 'ValDataset'), patch.object(train, 'DataLoader'), \
+                patch.object(train, 'BaselineModel'), patch.object(train, 'TensorBoardLogger'), \
+                patch.object(train.pl, 'Trainer') as trainer:
+            train.BaselineModel.return_value.best_map = 0.
+            train.main()
+            run = trainer.return_value
+            run.fit.assert_called_once()
+            run.save_checkpoint.assert_called_once()
+            self.assertEqual(Path(run.save_checkpoint.call_args.args[0]), Path(tmp)/'pair'/'last.ckpt')
+
     def test_step(self):
         torch.manual_seed(7)
         with tempfile.TemporaryDirectory() as tmp:
