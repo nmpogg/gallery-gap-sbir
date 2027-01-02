@@ -48,12 +48,13 @@ class EndToEndTest(unittest.TestCase):
                 model = BaselineModel(opts, ds.seen_classes)
             model.log = lambda *a, **k: None
             raw = TrainDataset(opts).read(str(root / ds.all_sketches_path[0]))
+            del ds
             torch.testing.assert_close(model(raw[None], 'sketch'), model(batch[0][:1], 'sketch'))
             sk, ph = batch[-2:]
             for block in ph.split(40):
                 self.assertEqual(len(block[:8].unique(dim=0)), 8)
-                self.assertEqual(len(block[8:, 0, 0, 0].unique()), 8)
-                self.assertFalse((block[8:, 0, 0, 0] == block[0, 0, 0, 0]).any())
+                self.assertEqual(len(block[8:, 8, 8, 0].unique()), 8)
+                self.assertFalse((block[8:, 8, 8, 0] == block[0, 8, 8, 0]).any())
             z, p = model(sk, 'sketch'), model(ph, 'image')
             expected = torch.stack([gallery_gap_loss(s, x[:4], x[4:8], x[8:].reshape(8, 4, -1))
                                     for s, x in zip(z.split(4), p.split(40))]).mean()
@@ -75,7 +76,6 @@ class EndToEndTest(unittest.TestCase):
             opt.step()
             for p, old in zip(params, before):
                 self.assertGreater((p - old).norm().item(), 0)
-            del ds
 
 
 if __name__ == '__main__':
