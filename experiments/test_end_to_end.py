@@ -75,6 +75,7 @@ class EndToEndTest(unittest.TestCase):
             opt.step()
             for p, old in zip(params, before):
                 self.assertGreater((p - old).norm().item(), 0)
+            del ds
 
 
 if __name__ == '__main__':

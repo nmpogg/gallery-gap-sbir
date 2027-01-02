@@ -15,7 +15,7 @@ def cache(root, output, size=224):
     assert paths
     shape = (len(paths), size, size, 3)
     # On small disks keep the original compressed bytes and decode on demand.
-    raw = shutil.disk_usage(output).free > np.prod(shape) + 1024**3
+    raw = shutil.disk_usage(output).free > int(np.prod(shape)) + 1024**3
     print('Images:', len(paths), 'store padded RGB:', raw, flush=True)
 
     def read(path):
