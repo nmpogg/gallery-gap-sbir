@@ -110,7 +110,7 @@ class BaselineModel(pl.LightningModule):
                 losses.append((weights * stats['gap'].relu()).sum())
             return torch.stack(losses).mean()
 
-    def training_step(self, batch, batch_idx):
+    def compute_loss(self, batch):
         sketch, positive_photo, negative_photo, labels = batch[:4]
         sk = self(sketch, 'sketch')
         ph = self(positive_photo, 'image')
@@ -123,12 +123,17 @@ class BaselineModel(pl.LightningModule):
             loss += self.opts.triplet_weight * self.triplet_loss(sk, ph, neg)
         if self.opts.nt_xent_weight:
             loss += self.opts.nt_xent_weight * nt_xent_loss(sk, ph)
+        gap = None
         if getattr(self.opts, 'gap_weight', 0):
             gap = self.gap_loss(*batch[4:])
             loss = loss + self.opts.gap_weight * gap
-            self.log('gap_loss', gap, on_step=False, on_epoch=True, batch_size=len(labels))
+        return loss, gap
 
-        self.log('train_loss', loss, on_step=False, on_epoch=True, batch_size=len(labels))
+    def training_step(self, batch, batch_idx):
+        loss, gap = self.compute_loss(batch)
+        if gap is not None:
+            self.log('gap_loss', gap, on_step=False, on_epoch=True, batch_size=len(batch[3]))
+        self.log('train_loss', loss, on_step=False, on_epoch=True, batch_size=len(batch[3]))
         return loss
 
     def validation_step(self, batch, batch_idx, dataloader_idx=0):
