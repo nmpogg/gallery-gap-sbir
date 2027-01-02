@@ -14,8 +14,21 @@ from torch.utils.data import DataLoader
 
 from experiments.options import parser
 from src.model import BaselineModel
-from src.dataset_retrieval import TrainDataset, ValDataset
+from src.dataset_retrieval import TrainDataset, ValDataset, Pixels
 from src.utils import CustomProgressBar
+
+
+class TrainingCheck(pl.Callback):
+    def on_train_start(self, trainer, model):
+        self.params = [model.sketch_visual.ln_post.weight, model.clip.visual.ln_post.weight,
+                       model.sk_prompt, model.img_prompt]
+        self.initial = [p.detach().clone() for p in self.params]
+
+    def on_train_batch_end(self, trainer, model, outputs, batch, batch_idx):
+        if (batch_idx + 1) % 300 == 0:
+            changes = [(p.detach() - init).norm().item() for p, init in zip(self.params, self.initial)]
+            print(model.opts.exp_name, 'step', trainer.global_step,
+                  'delta [sk_ln, ph_ln, sk_prompt, ph_prompt]', changes, flush=True)
 
 
 def main():
@@ -23,9 +36,13 @@ def main():
 
     pl.seed_everything(opts.seed, workers=True)
 
-    train_ds = TrainDataset(opts)
-    val_sk_ds = ValDataset(opts, modality='sketch')
-    val_ph_ds = ValDataset(opts, modality='photo')
+    if opts.gap_weight and (opts.gap_episodes < 1 or opts.gap_tau <= 0 or opts.gap_temp <= 0):
+        parser.error('Gap requires positive episodes and temperatures')
+    pixels = Pixels(opts) if opts.pixel_cache else None
+    train_ds = TrainDataset(opts, pixels)
+    val_sk_ds = ValDataset(opts, modality='sketch', pixels=pixels)
+    val_ph_ds = ValDataset(opts, modality='photo', pixels=pixels)
+    print(opts.exp_name, 'train, queries, gallery:', len(train_ds), len(val_sk_ds), len(val_ph_ds), flush=True)
 
     seen_class_names = train_ds.seen_classes
 
@@ -33,6 +50,8 @@ def main():
         dataset = train_ds,
         batch_size = opts.batch_size,
         shuffle = True,
+        collate_fn = train_ds.collate_gap if opts.gap_weight else None,
+        generator = torch.Generator().manual_seed(opts.seed),
         num_workers = opts.num_workers
     )
 
@@ -69,7 +88,11 @@ def main():
     )
     prog_bar = CustomProgressBar()
 
-    callbacks = [checkpoint_cb, early_stop_cb, prog_bar]
+    callbacks = [early_stop_cb] if opts.metrics_only else [checkpoint_cb, early_stop_cb]
+    if opts.pixel_cache:
+        callbacks.append(TrainingCheck())
+    else:
+        callbacks.append(prog_bar)
 
     trainer = pl.Trainer(
         min_epochs = 1,
@@ -81,6 +104,8 @@ def main():
         devices = opts.gpus,
         precision = opts.precision,
         callbacks = callbacks,
+        enable_progress_bar = not opts.pixel_cache,
+        enable_checkpointing = not opts.metrics_only,
         check_val_every_n_epoch = opts.val_every,
         val_check_interval = opts.val_interval,
         num_sanity_val_steps = opts.sanity_steps
@@ -97,7 +122,8 @@ def main():
     )
 
     print(f'\n✓ Training done. Best mAP: {model.best_map:.3f}')
-    print(f'  Best checkpoint: {checkpoint_cb.best_model_path}')
+    if not opts.metrics_only:
+        print(f'  Best checkpoint: {checkpoint_cb.best_model_path}')
 
 if __name__ == '__main__':
     main()

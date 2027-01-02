@@ -1,4 +1,5 @@
 import copy
+from pathlib import Path
 
 import pytorch_lightning as pl
 import torch
@@ -8,6 +9,7 @@ from torch.nn import functional as F
 import src.clip as clip
 from src.eval import compute_retrieval_metrics, compute_retrieval_metrics_batched, get_metric_config
 from src.losses import cls_loss, nt_xent_loss
+from gallery_gap import pair_stats
 
 # def freeze_all_but_ln(module):
 #     """Freeze an encoder, then enable only its LayerNorm parameters."""
@@ -64,6 +66,8 @@ class BaselineModel(pl.LightningModule):
         width = self.clip.visual.positional_embedding.shape[-1]
         self.sk_prompt = nn.Parameter(torch.randn(opts.n_prompts, width))
         self.img_prompt = nn.Parameter(torch.randn(opts.n_prompts, width))
+        self.register_buffer('pixel_mean', torch.tensor([.48145466, .4578275, .40821073]), persistent=False)
+        self.register_buffer('pixel_std', torch.tensor([.26862954, .26130258, .27577711]), persistent=False)
 
         # The frozen text encoder provides one classifier weight per seen class.
         tokens = clip.tokenize([f"a photo of a {name.replace('_', ' ')}." for name in seen_class_names])
@@ -81,6 +85,8 @@ class BaselineModel(pl.LightningModule):
         self._val_ph_labels = []
 
     def forward(self, images: torch.Tensor, modality: str) -> torch.Tensor:
+        if images.dtype == torch.uint8:
+            images = ((images.float() / 255 - self.pixel_mean) / self.pixel_std).permute(0, 3, 1, 2).contiguous()
         if modality == 'sketch':
             encoder, prompt = self.sketch_visual, self.sk_prompt
         else:
@@ -88,20 +94,41 @@ class BaselineModel(pl.LightningModule):
         tokens = prompt.expand(images.size(0), -1, -1)
         return encoder(images.to(self.clip.dtype), prompt=tokens).float()
 
+    def gap_loss(self, sketches, photos):
+        sk = self(sketches, 'sketch').reshape(-1, 4, self.sketch_visual.output_dim)
+        # Stop only the auxiliary photo gradient. Both encoders learn from the main batch.
+        with torch.no_grad():
+            ph = self(photos, 'image').reshape(len(sk), 40, -1)
+        with torch.autocast(device_type=sk.device.type, enabled=False):
+            losses = []
+            for query, gallery in zip(sk, ph):
+                stats = pair_stats(query, gallery[:4], gallery[4:8],
+                                   gallery[8:].reshape(8, 4, -1), tau=self.opts.gap_tau)
+                weights = (stats['excess'] / self.opts.gap_temp).softmax(0)
+                if self.opts.gap_shuffle:
+                    weights = weights[torch.randperm(len(weights), device=weights.device)]
+                losses.append((weights * stats['gap'].relu()).sum())
+            return torch.stack(losses).mean()
+
     def training_step(self, batch, batch_idx):
-        sketch, positive_photo, negative_photo, labels = batch
+        sketch, positive_photo, negative_photo, labels = batch[:4]
         sk = self(sketch, 'sketch')
         ph = self(positive_photo, 'image')
-        neg = self(negative_photo, 'image')
 
-        loss = self.opts.triplet_weight * self.triplet_loss(sk, ph, neg)
-        loss += self.opts.cls_weight * cls_loss(
+        loss = self.opts.cls_weight * cls_loss(
             sk, ph, labels, self.class_weights, self.clip.logit_scale.exp()
         )
+        if self.opts.triplet_weight:
+            neg = self(negative_photo, 'image')
+            loss += self.opts.triplet_weight * self.triplet_loss(sk, ph, neg)
         if self.opts.nt_xent_weight:
             loss += self.opts.nt_xent_weight * nt_xent_loss(sk, ph)
+        if getattr(self.opts, 'gap_weight', 0):
+            gap = self.gap_loss(*batch[4:])
+            loss = loss + self.opts.gap_weight * gap
+            self.log('gap_loss', gap, on_step=False, on_epoch=True, batch_size=len(labels))
 
-        self.log('train_loss', loss, on_step=False, on_epoch=True)
+        self.log('train_loss', loss, on_step=False, on_epoch=True, batch_size=len(labels))
         return loss
 
     def validation_step(self, batch, batch_idx, dataloader_idx=0):
@@ -132,7 +159,7 @@ class BaselineModel(pl.LightningModule):
 
         # ZS/GZS-SBIR
         metric_fn = compute_retrieval_metrics_batched if self.opts.fast_eval else compute_retrieval_metrics
-        metric_kwargs = {'batch_size': self.opts.test_batch_size} if self.opts.fast_eval else {}
+        metric_kwargs = {'batch_size': self.opts.test_batch_size, 'return_per_query': True} if self.opts.fast_eval else {}
         metrics = metric_fn(
             sk_feats  = sk_feats,
             ph_feats  = ph_feats,
@@ -145,6 +172,11 @@ class BaselineModel(pl.LightningModule):
         prec_k = metric_cfg['prec_k']
         map_score = metrics['mAP']
         prec_score = metrics['precision']
+        if self.opts.fast_eval and not self.trainer.sanity_checking and self.trainer.is_global_zero:
+            folder = Path(self.opts.ckpt_dir) / self.opts.exp_name
+            folder.mkdir(parents=True, exist_ok=True)
+            torch.save(dict(ap=metrics['ap'], target=sk_labels, precision=prec_score),
+                       folder / f'metrics_{self.current_epoch+1}.pt')
 
         if not self.trainer.sanity_checking and map_score > self.best_map:
             self.best_map = map_score

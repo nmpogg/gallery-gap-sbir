@@ -28,6 +28,8 @@ parser.add_argument('--fast_eval', action='store_true',
                     help='Compute retrieval metrics in query batches during validation/evaluation')
 parser.add_argument('--num_workers',type=int, default=4)
 parser.add_argument('--image_size', type=int, default=224)
+parser.add_argument('--pixel_cache', help='Directory built by experiments/cache_pixels.py')
+parser.add_argument('--metrics_only', action='store_true', help='Skip model checkpoints on replicate runs')
 
 # CLIP backbone
 parser.add_argument('--clip_model', type=str, default='ViT-B/32',
@@ -53,6 +55,12 @@ parser.add_argument('--triplet_weight', type=float, default=1, help="Weight for 
 parser.add_argument('--cls_weight', type=float, default=0.5, help='Weight for classification loss L_cls')
 
 parser.add_argument('--nt_xent_weight', type=float, default=0.5, help='Weight for L_NT-Xent (set 0 to disable)')
+
+parser.add_argument('--gap_weight', type=float, default=0.)
+parser.add_argument('--gap_episodes', type=int, default=2)
+parser.add_argument('--gap_tau', type=float, default=.02)
+parser.add_argument('--gap_temp', type=float, default=.01)
+parser.add_argument('--gap_shuffle', action='store_true', help='Shuffle pair weights for the control')
 
 # Trainer
 parser.add_argument('--gpus', type=int, default=1)
