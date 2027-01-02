@@ -44,6 +44,10 @@ class EndToEndTest(unittest.TestCase):
                                       '--gap_weight', '1', '--n_prompts', '1', '--triplet_weight', '0'])
             ds = TrainDataset(opts, Pixels(opts))
             batch = ds.collate_gap([ds[i] for i in range(0, 72, 8)])
+            cache(root, root/'packed', 16, compressed=True)
+            opts.pixel_cache = root/'packed'
+            packed = Pixels(opts)
+            torch.testing.assert_close(packed(ds.all_sketches_path[0]), batch[0][0])
             with patch('src.model.clip.load', return_value=(TinyClip(), None)):
                 model = BaselineModel(opts, ds.seen_classes)
             model.log = lambda *a, **k: None

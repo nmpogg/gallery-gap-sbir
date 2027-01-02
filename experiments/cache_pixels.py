@@ -9,13 +9,13 @@ import numpy as np
 from PIL import Image, ImageOps
 
 
-def cache(root, output, size=224):
+def cache(root, output, size=224, compressed=False):
     output.mkdir(parents=True, exist_ok=True)
     paths = sorted(p for mode in ('sketch', 'photo') for p in (root / mode).glob('*/*') if p.is_file())
     assert paths
     shape = (len(paths), size, size, 3)
     # On small disks keep the original compressed bytes and decode on demand.
-    raw = shutil.disk_usage(output).free > int(np.prod(shape)) + 1024**3
+    raw = not compressed and shutil.disk_usage(output).free > int(np.prod(shape)) + 1024**3
     print('Images:', len(paths), 'store padded RGB:', raw, flush=True)
 
     def read(path):
@@ -42,5 +42,6 @@ if __name__ == '__main__':
     parser.add_argument('--root', type=Path, required=True)
     parser.add_argument('--pixel_cache', type=Path, required=True)
     parser.add_argument('--image_size', type=int, default=224)
+    parser.add_argument('--compressed', action='store_true', help='Keep PNG/JPEG bytes for in-memory training')
     args = parser.parse_args()
-    cache(args.root, args.pixel_cache, args.image_size)
+    cache(args.root, args.pixel_cache, args.image_size, args.compressed)

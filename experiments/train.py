@@ -25,7 +25,7 @@ class TrainingCheck(pl.Callback):
         self.initial = [p.detach().clone() for p in self.params]
 
     def on_train_batch_end(self, trainer, model, outputs, batch, batch_idx):
-        if (batch_idx + 1) % 300 == 0:
+        if batch_idx in (0, 9) or (batch_idx + 1) % 100 == 0:
             changes = [(p.detach() - init).norm().item() for p, init in zip(self.params, self.initial)]
             print(model.opts.exp_name, 'step', trainer.global_step,
                   'delta [sk_ln, ph_ln, sk_prompt, ph_prompt]', changes, flush=True)
@@ -52,6 +52,7 @@ def main():
         shuffle = True,
         collate_fn = train_ds.collate_gap if opts.gap_weight else None,
         generator = torch.Generator().manual_seed(opts.seed),
+        persistent_workers = pixels is not None and opts.num_workers > 0,
         num_workers = opts.num_workers
     )
 

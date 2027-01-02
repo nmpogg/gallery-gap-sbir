@@ -28,7 +28,9 @@ class Pixels:
         self.raw = meta['raw']
         self.size = meta['size']
         assert self.size == opts.image_size
-        self.data = np.memmap(folder / 'pixels.bin', dtype='uint8', mode='c')
+        path = folder / 'pixels.bin'
+        self.data = (np.memmap(path, dtype='uint8', mode='c') if self.raw
+                     else np.fromfile(path, dtype='uint8'))
         self.paths = {}
         self.index = meta['index']
         for path in self.index:
@@ -82,8 +84,10 @@ class TrainDataset(Dataset):
         neg_classes = self.seen_classes.copy()
         neg_classes.remove(cls)
 
-        pos_path = np.random.choice(self.all_photos_path[cls])
-        neg_path = np.random.choice(self.all_photos_path[np.random.choice(neg_classes)])
+        positives = self.all_photos_path[cls]
+        pos_path = positives[np.random.randint(len(positives))]
+        negatives = self.all_photos_path[neg_classes[np.random.randint(len(neg_classes))]]
+        neg_path = negatives[np.random.randint(len(negatives))]
 
         neg = self.read(neg_path) if self.opts.triplet_weight else torch.empty(0)
         return self.read(sk_path), self.read(pos_path), neg, self.seen_classes.index(cls)
